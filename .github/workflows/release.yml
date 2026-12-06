@@ -1,0 +1,42 @@
+name: Build & Attach Release JAR
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the built JAR to"
+        required: true
+        default: "v1.0.0"
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+
+      - name: Build and test mod
+        run: ./gradlew test build --no-daemon
+
+      - name: Upload JAR to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.event.release.tag_name }}
+        run: |
+          JAR_FILE=$(ls build/libs/*.jar | head -n 1)
+          echo "Uploading $JAR_FILE to release $TAG..."
+          gh release upload "$TAG" "$JAR_FILE" --clobber

@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to **IngãoCrafts (JEI Edition for Project Infinity 0.1 / Minecraft 1.20.1 Forge)** are documented in this file.
+
+## [1.0.0] - 2026-12-06
+
+### Added
+- **GTNH-Style Recursive Inventory Autocrafting for JEI (`Shift + C`)**
+  - Full JEI `15.x` (`15.20+` and `15.75+`) integration via [`AutoCrafterJeiPlugin`](src/main/java/com/gtnhautocrafter/jei/AutoCrafterJeiPlugin.java) and [`JeiTreeBuilder`](src/main/java/com/gtnhautocrafter/jei/JeiTreeBuilder.java) for **Project Infinity 0.1** (Minecraft `1.20.1` Forge).
+  - Bottom-up topological dependency planner ([`DependencyPlanner`](src/main/java/com/gtnhautocrafter/core/DependencyPlanner.java)) with DAG sub-recipe aggregation, cycle protection, and partial crafting support.
+  - Works directly when hovering items in **Player Inventory / Crafting Containers**, **JEI Ingredient List**, **JEI Bookmarks (`A`)**, or **JEI Recipe GUI (`R` / `U`)** cards and slots.
+  - Bulk/stack autocraft hotkey (**`Alt + C`** / **`Ctrl + Shift + C`**, configurable `bulkCraftAmount`).
+- **GTNH-Style Hearted Default Recipes (`♥` / `Shift + H`)**
+  - Clickable **`♡` / `♥`** badge rendered on each visible recipe card in JEI's `RecipesGui` plus **`Shift + H`** hotkey to toggle the default autocraft recipe for any output item, persisted in `config/gtnhautocrafterjei-favorites.json` ([`FavoriteRecipeStore`](src/main/java/com/gtnhautocrafter/jei/FavoriteRecipeStore.java)).
+  - Smart unambiguous crafting recipe auto-expansion enabled by default (`autoResolveUniqueCraftingRecipes = true`) for Project Infinity 0.1 progression.
+- **Craft Amount Picker (`Ctrl + C`)**
+  - Compact AE2/GTNH-style modal ([`CraftAmountScreen`](src/main/java/com/gtnhautocrafter/client/CraftAmountScreen.java)) supporting exact item counts, stack math expressions (`2*64`, `4x16`, `64+32`), **`-64 / -10 / -1 / +1 / +10 / +64`** adjust buttons, **`x1 / x8 / x16 / x32 / x64`** presets, mouse wheel adjustments, and live material readiness status (`Ready`, `Partial`, `Missing`).
+- **Project Infinity 0.1 Mod Compatibility**
+  - Two-phase JEI transfer execution (`IRecipeTransferHandler` grid population + synchronized result-slot `QUICK_MOVE` extraction) supporting Vanilla Crafting Table, Player 2×2 Inventory Grid, **Extended Crafting: Expanded** (3×3 through 9×9 Ultimate & 11×11 Epic Tables), **Crafting Station**, **AE2 Crafting Terminal**, and **Refined Storage Crafting Grid**.
+  - Reusable catalyst & tool handling (`hasCraftingRemainingItem` and damageable tools, ignoring durability NBT changes) for **Mystical Agriculture Infusion Crystals**, **ProjectE Philosopher's Stone**, **Blood Magic Blood Orbs**, and modded crafting tools.
+  - GTNH-style post-craft grid cleanup and pre-craft inventory/hotbar layout restoration ([`InventoryLayoutManager`](src/main/java/com/gtnhautocrafter/execution/InventoryLayoutManager.java)).
+- **GTNH-Style JEI Recipe Name Filter (`Shift + F`)**
+  - Live search/filter bar inside JEI's `RecipesGui` ([`RecipeFilterHandler`](src/main/java/com/gtnhautocrafter/client/RecipeFilterHandler.java), [`FilteredJeiLookupState`](src/main/java/com/gtnhautocrafter/jei/FilteredJeiLookupState.java)) supporting multi-word `AND`, `|` `OR`, `-term` negation, `"quoted phrases"`, `>out` / `out:`, `<in` / `in:`, `@mod`, and `$cat` / `cat:` queries, **`All` / `Tab`** scope toggle, and live `matched/total` badge.
+  - Extra-large recipe layout check inspecting visible JEI recipe card bounds so oversized 9×9 Ultimate and 11×11 Epic Crafting grids are never overlapped.
+- **Client Configuration (`config/gtnhautocrafterjei-client.toml`)**
+  - Configurable tick delay, sync timeout, batch cap, bulk count, partial crafting, unique-recipe auto-expansion, layout restoration, HUD overlay, JEI heart badges, and JEI recipe filter defaults.
