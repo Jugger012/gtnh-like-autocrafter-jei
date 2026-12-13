@@ -198,7 +198,12 @@ public final class AutoCraftManager {
             case READY_TO_PLAN -> tickPlanAndTransfer(job, screen, menu);
             case WAITING_FOR_GRID_POPULATE -> tickWaitForSync(job, menu, AutoCraftJob.Phase.TAKING_OUTPUT, true);
             case TAKING_OUTPUT -> tickTakeOutput(job, screen, menu);
-            case WAITING_FOR_OUTPUT_SYNC -> tickWaitForSync(job, menu, AutoCraftJob.Phase.READY_TO_PLAN, true);
+            case WAITING_FOR_OUTPUT_SYNC -> tickWaitForSync(
+                    job,
+                    menu,
+                    job.getDrainBatchesRemaining() > 0L ? AutoCraftJob.Phase.TAKING_OUTPUT : AutoCraftJob.Phase.READY_TO_PLAN,
+                    true
+            );
             case CLEARING_GRID -> tickClearGrid(job, screen, menu);
             case WAITING_FOR_CLEAR_SYNC -> tickWaitForSync(job, menu, AutoCraftJob.Phase.RESTORING_LAYOUT, false);
             case RESTORING_LAYOUT -> tickRestoreAndComplete(job, screen);
@@ -261,20 +266,34 @@ public final class AutoCraftManager {
             neededBatches = Math.max(1L, Math.min(neededBatches, job.getRemainingRootBatches()));
         }
 
-        // Only request maxTransfer (64x stack) when we want >= maxStackSize batches AND recipe has no unstackable reusable catalysts
-        // (because shift-transferring with an unstackable crystal/tool only places 1 crystal in the grid anyway),
-        // AND not in Tom's Simple Storage Crafting Terminal (whose "fill" packet ignores maxTransfer and only places 1x item per slot).
         boolean isTomsTerminal = ExternalStorageBridge.isTomsCraftingTerminalMenu(menu);
-        boolean hasReusableCatalyst = node.getInputs().stream().anyMatch(JeiRecipeNode.IngredientSlot::catalyst);
+        boolean isAe2Terminal = ExternalStorageBridge.isAe2StorageMenu(menu);
+        boolean isRsGrid = ExternalStorageBridge.isRefinedStorageGridMenu(menu);
+        boolean hasUnstackableInput = node.getInputs().stream()
+                .anyMatch(in -> in.catalyst() || in.primaryStack().getMaxStackSize() <= 1);
         int maxStackBatches = Math.max(1, node.getPrimaryOutput().getMaxStackSize() / (int) Math.max(1L, node.getOutputCount()));
-        boolean useMaxTransfer = !isTomsTerminal && !hasReusableCatalyst && neededBatches > 1L && neededBatches >= maxStackBatches && maxStackBatches > 1;
-        long plannedThisStep = useMaxTransfer ? Math.min(neededBatches, maxStackBatches) : 1L;
+        long affordableBatches = Math.max(1L, computeAffordableBatches(node, livePool));
+
+        // Use maxTransfer (Shift+'+' full-stack grid fill) whenever >1 batch is needed and inputs are stackable!
+        // Leftover grid items (when neededBatches < 64) are automatically returned after extracting exact batches.
+        boolean useMaxTransfer = !isTomsTerminal
+                && !isAe2Terminal
+                && !isRsGrid
+                && !hasUnstackableInput
+                && neededBatches > 1L;
+
+        long plannedThisStep = Math.min(neededBatches, Math.min(maxStackBatches, affordableBatches));
+        if (!useMaxTransfer && !isTomsTerminal && !isAe2Terminal && !isRsGrid) {
+            plannedThisStep = 1L;
+        }
 
         ContainerSyncTracker.Snapshot before = ContainerSyncTracker.capture(menu);
         job.setCurrentStep(node, nextStep.getOutputItem(), nextStep.getOutputName(), plannedThisStep);
+        job.setDrainBatchesRemaining(plannedThisStep);
 
         boolean transferred = JeiTreeBuilder.executeTransfer(node, screen, useMaxTransfer);
         if (!transferred) {
+            job.setDrainBatchesRemaining(0L);
             job.incrementStalls();
             if (job.getConsecutiveStalls() >= MAX_CONSECUTIVE_STALLS) {
                 beginCleanup(job, BannerKind.WARNING,
@@ -297,19 +316,78 @@ public final class AutoCraftManager {
             return;
         }
 
-        Slot outputSlot = findMatchingOutputSlot(menu, job.getCurrentRecipe());
+        JeiRecipeNode<?> currentRecipe = job.getCurrentRecipe();
+        Slot outputSlot = findMatchingOutputSlot(menu, currentRecipe);
         if (outputSlot != null && outputSlot.hasItem()) {
             ContainerSyncTracker.Snapshot beforeClick = ContainerSyncTracker.capture(menu);
-            if (!ExternalStorageBridge.tryCraftAe2Output(outputSlot)) {
-                gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.QUICK_MOVE, player);
+            long targetDrain = Math.max(1L, job.getDrainBatchesRemaining());
+            int maxStackBatches = currentRecipe != null
+                    ? Math.max(1, currentRecipe.getPrimaryOutput().getMaxStackSize() / (int) Math.max(1L, currentRecipe.getOutputCount()))
+                    : 64;
+
+            long batchesExtractedNow;
+
+            if (ExternalStorageBridge.isAe2CraftingTermSlot(outputSlot)) {
+                // AE2 CRAFT_SHIFT crafts up to 1 full stack directly from ME storage in one packet;
+                // for partial amounts (< maxStackBatches), craft exact count via PICKUP + return carried.
+                if (targetDrain >= maxStackBatches && ExternalStorageBridge.tryCraftAe2Output(outputSlot)) {
+                    batchesExtractedNow = targetDrain;
+                    job.setDrainBatchesRemaining(0L);
+                } else if (ExternalStorageBridge.tryCraftAe2ExactBatches(menu, outputSlot, (int) targetDrain)) {
+                    batchesExtractedNow = targetDrain;
+                    job.setDrainBatchesRemaining(0L);
+                } else if (ExternalStorageBridge.tryCraftAe2Output(outputSlot)) {
+                    batchesExtractedNow = targetDrain;
+                    job.setDrainBatchesRemaining(0L);
+                } else {
+                    gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.QUICK_MOVE, player);
+                    batchesExtractedNow = 1L;
+                    job.consumeDrainBatches(1L);
+                }
+            } else if (ExternalStorageBridge.isTomsCraftingTerminalMenu(menu)) {
+                // Tom's Simple Storage auto-refills the 3x3 grid from the network after each QUICK_MOVE of slot 0
+                // and allows up to 1 full stack of output per server tick (craftingCooldown <= maxStackSize)!
+                // Dispatching all clicks for this stack in one tick crafts the entire stack at once instead of 1-by-1.
+                int clicksThisTick = (int) Math.min(targetDrain, maxStackBatches);
+                for (int i = 0; i < clicksThisTick; i++) {
+                    gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.QUICK_MOVE, player);
+                }
+                batchesExtractedNow = clicksThisTick;
+                job.consumeDrainBatches(clicksThisTick);
+            } else if (ExternalStorageBridge.isRefinedStorageGridMenu(menu)) {
+                // Refined Storage QUICK_MOVE crafts up to 1 full stack directly from RS network when targetDrain >= maxStackBatches
+                if (targetDrain >= maxStackBatches) {
+                    gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.QUICK_MOVE, player);
+                    batchesExtractedNow = targetDrain;
+                    job.setDrainBatchesRemaining(0L);
+                } else {
+                    batchesExtractedNow = extractExactBatchesViaPickup(gameMode, menu, outputSlot, player, (int) targetDrain);
+                    job.setDrainBatchesRemaining(0L);
+                }
+            } else {
+                // Standard crafting containers (Vanilla Crafting Table, Player 2x2, Crafting Station, Extended Crafting tables):
+                // Measure how many complete batches are actually sitting in the grid right now.
+                long gridBatches = countAvailableBatchesInGrid(menu, outputSlot);
+                if (targetDrain >= gridBatches) {
+                    // Single QUICK_MOVE drains all batches currently in the grid in one server loop!
+                    gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.QUICK_MOVE, player);
+                    batchesExtractedNow = Math.min(targetDrain, Math.max(1L, gridBatches));
+                } else {
+                    // Partial stack requested (e.g. Ctrl+C for 10 items while maxTransfer put 64 in the grid):
+                    // extract exact targetDrain batches without overcrafting, then clearCraftingGrid returns the rest.
+                    batchesExtractedNow = extractExactBatchesViaPickup(gameMode, menu, outputSlot, player, (int) targetDrain);
+                }
+                job.setDrainBatchesRemaining(0L);
             }
-            if (isRootRecipe(job, job.getCurrentRecipe())) {
-                job.addRootBatchesTaken(Math.max(1L, job.getCurrentStepBatches()));
+
+            if (isRootRecipe(job, currentRecipe)) {
+                job.addRootBatchesTaken(Math.max(1L, batchesExtractedNow));
             }
             job.beginSyncWait(beforeClick, AutoCraftJob.Phase.WAITING_FOR_OUTPUT_SYNC);
         } else {
             // Processing transfer handlers (e.g. machines that start processing immediately without a ResultSlot)
             // or stalled crafting grid
+            job.setDrainBatchesRemaining(0L);
             job.incrementStalls();
             if (job.getConsecutiveStalls() >= MAX_CONSECUTIVE_STALLS) {
                 beginCleanup(job, BannerKind.WARNING,
@@ -319,6 +397,117 @@ public final class AutoCraftManager {
                 job.setPhase(AutoCraftJob.Phase.READY_TO_PLAN);
             }
         }
+    }
+
+    private static long computeAffordableBatches(JeiRecipeNode<?> node, InventoryPool pool) {
+        if (node == null || node.getInputs().isEmpty()) {
+            return 64L;
+        }
+        long maxBatches = Long.MAX_VALUE;
+        for (JeiRecipeNode.IngredientSlot input : node.getInputs()) {
+            long available = pool.countMatchingAny(input.alternatives());
+            if (input.catalyst()) {
+                if (available < input.count()) {
+                    return 0L;
+                }
+            } else {
+                long perBatch = Math.max(1L, input.count());
+                maxBatches = Math.min(maxBatches, available / perBatch);
+            }
+        }
+        return maxBatches == Long.MAX_VALUE ? 64L : maxBatches;
+    }
+
+    private static long countAvailableBatchesInGrid(AbstractContainerMenu menu, Slot outputSlot) {
+        int minCount = Integer.MAX_VALUE;
+        boolean foundAny = false;
+        for (Slot slot : menu.slots) {
+            if (slot == outputSlot || slot.container instanceof Inventory) {
+                continue;
+            }
+            if (slot.hasItem()) {
+                ItemStack stack = slot.getItem();
+                if (!InventoryPool.isReusableCraftingItem(stack) && stack.getMaxStackSize() > 1) {
+                    minCount = Math.min(minCount, stack.getCount());
+                    foundAny = true;
+                } else if (!foundAny) {
+                    minCount = 1;
+                    foundAny = true;
+                }
+            }
+        }
+        return foundAny ? Math.max(1, minCount) : 1L;
+    }
+
+    /**
+     * Picks up exactly {@code batches} crafts from {@code outputSlot} into the cursor and stows them
+     * into an available player inventory slot so partial amounts (e.g. {@code Ctrl+C} = 10) never overcraft
+     * when {@code maxTransfer} populated up to 64 ingredients in the grid.
+     */
+    private static long extractExactBatchesViaPickup(
+            MultiPlayerGameMode gameMode,
+            AbstractContainerMenu menu,
+            Slot outputSlot,
+            Player player,
+            int batches) {
+        if (batches <= 0) {
+            return 0L;
+        }
+        ItemStack expected = outputSlot.getItem().copy();
+        int perBatch = Math.max(1, expected.getCount());
+        int maxCursorBatches = Math.max(1, expected.getMaxStackSize() / perBatch);
+        int remaining = batches;
+        long extracted = 0L;
+
+        while (remaining > 0) {
+            int chunk = Math.min(remaining, maxCursorBatches);
+            for (int i = 0; i < chunk; i++) {
+                gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.PICKUP, player);
+                extracted++;
+            }
+            remaining -= chunk;
+
+            Slot stowSlot = findPlayerStowSlot(menu, expected);
+            if (stowSlot != null) {
+                gameMode.handleInventoryMouseClick(menu.containerId, stowSlot.index, 0, ClickType.PICKUP, player);
+                if (!menu.getCarried().isEmpty()) {
+                    Slot emptySlot = findEmptyPlayerSlot(menu);
+                    if (emptySlot != null) {
+                        gameMode.handleInventoryMouseClick(menu.containerId, emptySlot.index, 0, ClickType.PICKUP, player);
+                    }
+                }
+            } else {
+                break;
+            }
+        }
+        return Math.max(1L, extracted);
+    }
+
+    @Nullable
+    private static Slot findPlayerStowSlot(AbstractContainerMenu menu, ItemStack stackToStow) {
+        // First prefer partially filled matching stack in player inventory
+        for (int i = menu.slots.size() - 1; i >= 0; i--) {
+            Slot s = menu.slots.get(i);
+            if (s.container instanceof Inventory && !(s instanceof ResultSlot) && s.hasItem() && s.mayPlace(stackToStow)) {
+                ItemStack existing = s.getItem();
+                if (ItemStack.isSameItemSameTags(existing, stackToStow)
+                        && existing.getCount() < existing.getMaxStackSize()) {
+                    return s;
+                }
+            }
+        }
+        return findEmptyPlayerSlot(menu);
+    }
+
+    @Nullable
+    private static Slot findEmptyPlayerSlot(AbstractContainerMenu menu) {
+        for (int i = menu.slots.size() - 1; i >= 0; i--) {
+            Slot s = menu.slots.get(i);
+            if (s.container instanceof Inventory && !(s instanceof ResultSlot) && !s.hasItem()) {
+                return s;
+            }
+        }
+        return null;
     }
 
     private void finishSuccess(AutoCraftJob job) {

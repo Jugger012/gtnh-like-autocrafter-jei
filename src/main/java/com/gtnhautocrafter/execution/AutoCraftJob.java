@@ -50,6 +50,7 @@ public final class AutoCraftJob {
     private boolean syncObserved = false;
     private int consecutiveStalls = 0;
     private long rootBatchesTaken = 0L;
+    private long drainBatchesRemaining = 0L;
 
     public AutoCraftJob(
             AbstractContainerScreen<?> screen,
@@ -194,6 +195,18 @@ public final class AutoCraftJob {
     /** Root-recipe batches still to craft; never negative. */
     public long getRemainingRootBatches() {
         return Math.max(0L, targetBatches - rootBatchesTaken);
+    }
+
+    public long getDrainBatchesRemaining() {
+        return drainBatchesRemaining;
+    }
+
+    public void setDrainBatchesRemaining(long drainBatchesRemaining) {
+        this.drainBatchesRemaining = Math.max(0L, drainBatchesRemaining);
+    }
+
+    public void consumeDrainBatches(long count) {
+        this.drainBatchesRemaining = Math.max(0L, this.drainBatchesRemaining - Math.max(0L, count));
     }
 
     public int getConsecutiveStalls() {

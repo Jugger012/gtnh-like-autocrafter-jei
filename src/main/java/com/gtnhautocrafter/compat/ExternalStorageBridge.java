@@ -52,6 +52,8 @@ public final class ExternalStorageBridge {
     private static boolean ae2PacketChecked = false;
     private static boolean ae2PacketAvailable = false;
     private static Object ae2ActionCraftShift;
+    private static Object ae2ActionCraftItem;
+    private static Object ae2ActionEmptyItem;
     private static Constructor<?> ae2PacketCtor;
     private static Method ae2NetworkInstance;
     private static Method ae2NetworkSendToServer;
@@ -94,6 +96,21 @@ public final class ExternalStorageBridge {
     }
 
     /**
+     * Returns {@code true} if {@code menu} is an AE2 {@code MEStorageMenu} / {@code CraftingTermMenu}.
+     */
+    public static boolean isAe2StorageMenu(AbstractContainerMenu menu) {
+        ensureAe2Reflection();
+        return menu != null && ae2Available && ae2StorageMenuClass.isInstance(menu);
+    }
+
+    /**
+     * Returns {@code true} if {@code menu} is a Refined Storage {@code GridContainerMenu}.
+     */
+    public static boolean isRefinedStorageGridMenu(AbstractContainerMenu menu) {
+        return menu != null && menu.getClass().getName().startsWith("com.refinedmods.refinedstorage.");
+    }
+
+    /**
      * Returns {@code true} if {@code slot} is an AE2 {@code CraftingTermSlot}.
      */
     public static boolean isAe2CraftingTermSlot(Slot slot) {
@@ -102,7 +119,7 @@ public final class ExternalStorageBridge {
 
     /**
      * Sends AE2's {@code InventoryActionPacket(InventoryAction.CRAFT_SHIFT, slot.index, 0)}
-     * to the server so AE2 Crafting Terminals actually craft and move the output into inventory.
+     * to the server so AE2 Crafting Terminals craft 1 full stack into player inventory in a single packet.
      *
      * @return {@code true} if the AE2 packet was sent successfully, {@code false} otherwise.
      */
@@ -125,6 +142,77 @@ public final class ExternalStorageBridge {
             GtnhAutoCrafterMod.LOGGER.debug("Failed to send AE2 InventoryActionPacket", t);
         }
         return false;
+    }
+
+    /**
+     * Crafts an exact partial-stack count ({@code batches < maxStackBatches}) from an AE2 {@code CraftingTermSlot}
+     * without overcrafting a full stack of 64, then stows the carried result into player inventory.
+     */
+    public static boolean tryCraftAe2ExactBatches(AbstractContainerMenu menu, Slot outputSlot, int batches) {
+        if (batches <= 0 || menu == null || !isAe2CraftingTermSlot(outputSlot)) {
+            return false;
+        }
+        ensureAe2PacketReflection();
+        if (!ae2PacketAvailable || ae2ActionCraftItem == null) {
+            return false;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.gameMode == null || mc.player == null) {
+            return false;
+        }
+        try {
+            Object network = ae2NetworkInstance.invoke(null);
+            if (network == null) {
+                return false;
+            }
+            ItemStack expected = outputSlot.getItem().copy();
+            int perBatch = Math.max(1, expected.getCount());
+            int maxCursorBatches = Math.max(1, expected.getMaxStackSize() / perBatch);
+            int remaining = batches;
+
+            while (remaining > 0) {
+                int chunk = Math.min(remaining, maxCursorBatches);
+                for (int i = 0; i < chunk; i++) {
+                    Object packet = ae2PacketCtor.newInstance(ae2ActionCraftItem, outputSlot.index, 0L);
+                    ae2NetworkSendToServer.invoke(network, packet);
+                }
+                remaining -= chunk;
+
+                // Stow carried items into player inventory (or empty slot)
+                Slot stowSlot = findAe2PlayerStowSlot(menu, expected);
+                if (stowSlot != null) {
+                    mc.gameMode.handleInventoryMouseClick(
+                            menu.containerId, stowSlot.index, 0, net.minecraft.world.inventory.ClickType.PICKUP, mc.player);
+                } else if (ae2ActionEmptyItem != null) {
+                    Object emptyPkt = ae2PacketCtor.newInstance(ae2ActionEmptyItem, outputSlot.index, 0L);
+                    ae2NetworkSendToServer.invoke(network, emptyPkt);
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            GtnhAutoCrafterMod.LOGGER.debug("Failed to send exact AE2 CRAFT_ITEM packets", t);
+            return false;
+        }
+    }
+
+    private static Slot findAe2PlayerStowSlot(AbstractContainerMenu menu, ItemStack stackToStow) {
+        for (int i = menu.slots.size() - 1; i >= 0; i--) {
+            Slot s = menu.slots.get(i);
+            if (s.container instanceof net.minecraft.world.entity.player.Inventory && s.hasItem() && s.mayPlace(stackToStow)) {
+                ItemStack existing = s.getItem();
+                if (ItemStack.isSameItemSameTags(existing, stackToStow)
+                        && existing.getCount() < existing.getMaxStackSize()) {
+                    return s;
+                }
+            }
+        }
+        for (int i = menu.slots.size() - 1; i >= 0; i--) {
+            Slot s = menu.slots.get(i);
+            if (s.container instanceof net.minecraft.world.entity.player.Inventory && !s.hasItem() && s.mayPlace(stackToStow)) {
+                return s;
+            }
+        }
+        return null;
     }
 
     // ---- AE2 Reflection ----
@@ -151,6 +239,7 @@ public final class ExternalStorageBridge {
         }
     }
 
+    @SuppressWarnings({"unchecked", "rawtypes"})
     private static void ensureAe2PacketReflection() {
         if (ae2PacketChecked) {
             return;
@@ -158,9 +247,13 @@ public final class ExternalStorageBridge {
         ae2PacketChecked = true;
         try {
             Class<?> actionEnum = Class.forName(AE2_INVENTORY_ACTION);
-            @SuppressWarnings({"unchecked", "rawtypes"})
-            Object craftShift = Enum.valueOf((Class<? extends Enum>) actionEnum, "CRAFT_SHIFT");
-            ae2ActionCraftShift = craftShift;
+            ae2ActionCraftShift = Enum.valueOf((Class<? extends Enum>) actionEnum, "CRAFT_SHIFT");
+            ae2ActionCraftItem = Enum.valueOf((Class<? extends Enum>) actionEnum, "CRAFT_ITEM");
+            try {
+                ae2ActionEmptyItem = Enum.valueOf((Class<? extends Enum>) actionEnum, "EMPTY_ITEM");
+            } catch (IllegalArgumentException ignored) {
+                ae2ActionEmptyItem = null;
+            }
 
             Class<?> packetClass = Class.forName(AE2_INVENTORY_ACTION_PACKET);
             ae2PacketCtor = packetClass.getConstructor(actionEnum, int.class, long.class);

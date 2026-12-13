@@ -2,6 +2,14 @@
 
 All notable changes to **IngãoCrafts (JEI Edition for Project Infinity 0.1 / Minecraft 1.20.1 Forge)** are documented in this file.
 
+## [1.2.2] - 2026-12-13
+
+### Fixed
+- **Full-stack / multi-batch crafting (`Alt + C` & `Ctrl + C`) crafts the entire amount at once instead of 1-by-1**
+  - **Vanilla Crafting Table, Player 2×2, Crafting Station & Extended Crafting Tables**: [`AutoCraftManager`](src/main/java/com/gtnhautocrafter/execution/AutoCraftManager.java) now uses JEI's `maxTransfer = true` full-stack grid transfer whenever `> 1` batch is needed (instead of only when `>= 64` batches were needed), measures actual populated grid depth, drains full stacks in a single `QUICK_MOVE`, and extracts exact partial amounts (`Ctrl + C`) without overcrafting before returning leftover ingredients.
+  - **Tom's Simple Storage Crafting Terminal**: Dispatches all `QUICK_MOVE` clicks for the requested stack in a single tick (leveraging Tom's server-side auto-refill and full-stack per-tick `craftingCooldown` allowance) instead of re-sending 64 separate `fill` + sync cycles one by one.
+  - **AE2 Crafting Terminal & Refined Storage Crafting Grid**: Crafts full stacks in a single `CRAFT_SHIFT` / `QUICK_MOVE` packet and crafts exact partial amounts (`< 1` stack) via `CRAFT_ITEM` / `PICKUP` + stow so multi-batch crafts execute immediately without 1-by-1 loops or overcrafting ([`ExternalStorageBridge`](src/main/java/com/gtnhautocrafter/compat/ExternalStorageBridge.java)).
+
 ## [1.2.1] - 2026-12-13
 
 ### Fixed
