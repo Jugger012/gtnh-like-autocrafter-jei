@@ -26,6 +26,7 @@ public final class ClientSetup {
 
     private static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase == TickEvent.Phase.END) {
+            InputHandler.tickKeyState();
             AutoCraftManager.getInstance().onClientTick();
         }
     }

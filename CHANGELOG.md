@@ -2,6 +2,14 @@
 
 All notable changes to **IngãoCrafts (JEI Edition for Project Infinity 0.1 / Minecraft 1.20.1 Forge)** are documented in this file.
 
+## [1.0.1] - 2026-12-12
+
+### Fixed
+- **`Shift + C` crafted 2 items instead of 1** (Vanilla Crafting Table, Player 2×2 grid, AE2 Crafting / Wireless Crafting Terminal, hovering JEI sidebar or bookmarks).
+  - OS key-repeat events from holding `C` are now ignored, so one key press starts exactly one job, and a running job is no longer restarted by another press (a restart used a stale goal offset and crafted an extra batch).
+  - The job now counts root-recipe batches actually taken from the output slot and stops as soon as the requested amount is reached, even if the client inventory has not synced yet.
+  - Root steps never request more batches than remain, and `maxTransfer` is never used for a single batch.
+
 ## [1.0.0] - 2026-12-06
 
 ### Added

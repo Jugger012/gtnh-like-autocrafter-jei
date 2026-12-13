@@ -35,7 +35,7 @@ Instead of clicking `+` through dozens of nested sub-recipes in JEI to craft Mek
 
 ## Installation (Project Infinity 0.1)
 
-1. Grab `IngãoCrafts-1.0.0.jar` from [Releases](https://github.com/Jugger012/gtnh-like-autocrafter-jei/releases) (or build from source below).
+1. Grab `IngãoCrafts-1.0.1.jar` from [Releases](https://github.com/Jugger012/gtnh-like-autocrafter-jei/releases) (or build from source below).
 2. Drop the `.jar` into your **Project Infinity 0.1** instance's `mods/` folder.
    - **Required versions**: Minecraft `1.20.1`, Forge `47.x`, JEI `15.2.0+` (compatible with both JEI `15.20.x` and `15.75+`).
    - **Multiplayer**: Client-side only — no need to install on the server.
@@ -107,4 +107,4 @@ Requires **JDK 17**:
 ./gradlew clean build
 ```
 
-The production Forge 1.20.1 JAR will be written to `build/libs/IngãoCrafts-1.0.0.jar`.
+The production Forge 1.20.1 JAR will be written to `build/libs/IngãoCrafts-1.0.1.jar`.

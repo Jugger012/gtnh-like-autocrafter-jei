@@ -49,6 +49,7 @@ public final class AutoCraftJob {
     private int postSyncDelayTicks = 0;
     private boolean syncObserved = false;
     private int consecutiveStalls = 0;
+    private long rootBatchesTaken = 0L;
 
     public AutoCraftJob(
             AbstractContainerScreen<?> screen,
@@ -179,6 +180,20 @@ public final class AutoCraftJob {
         }
         postSyncDelayTicks--;
         return postSyncDelayTicks <= 0;
+    }
+
+    /** Number of root-recipe batches already taken out of the output slot by this job. */
+    public long getRootBatchesTaken() {
+        return rootBatchesTaken;
+    }
+
+    public void addRootBatchesTaken(long batches) {
+        this.rootBatchesTaken += Math.max(0L, batches);
+    }
+
+    /** Root-recipe batches still to craft; never negative. */
+    public long getRemainingRootBatches() {
+        return Math.max(0L, targetBatches - rootBatchesTaken);
     }
 
     public int getConsecutiveStalls() {

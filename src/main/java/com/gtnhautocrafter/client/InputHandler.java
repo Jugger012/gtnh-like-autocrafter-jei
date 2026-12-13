@@ -8,6 +8,7 @@ import com.gtnhautocrafter.jei.InventoryPool;
 import com.gtnhautocrafter.jei.JeiRecipeNode;
 import com.gtnhautocrafter.jei.JeiRecipesGuiBridge;
 import com.gtnhautocrafter.jei.JeiTreeBuilder;
+import com.mojang.blaze3d.platform.InputConstants;
 import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
 import mezz.jei.api.runtime.IJeiRuntime;
@@ -32,6 +33,27 @@ import java.util.Optional;
  * across container screens and JEI's {@code RecipesGui}.
  */
 public final class InputHandler {
+
+    /** GLFW key code of the autocraft trigger key currently held down, or -1. Used to ignore key-repeat events. */
+    private static int heldTriggerKey = -1;
+
+    @SubscribeEvent
+    public void onKeyReleased(ScreenEvent.KeyReleased.Pre event) {
+        if (event.getKeyCode() == heldTriggerKey) {
+            heldTriggerKey = -1;
+        }
+    }
+
+    /** Called every client tick: forget the held key if it was released outside a screen. */
+    public static void tickKeyState() {
+        if (heldTriggerKey < 0) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (!InputConstants.isKeyDown(mc.getWindow().getWindow(), heldTriggerKey)) {
+            heldTriggerKey = -1;
+        }
+    }
 
     @SubscribeEvent
     public void onKeyPressed(ScreenEvent.KeyPressed.Pre event) {
@@ -70,6 +92,16 @@ public final class InputHandler {
         if (!amountKey && !bulkKey && !craftKey) {
             return;
         }
+
+        // Holding Shift+C slightly too long makes the OS send key-repeat events, which Minecraft forwards to
+        // screens as extra key presses. Each one used to start a fresh job (or restart the running one with a
+        // stale goal offset), so a single Shift+C crafted 2+ items. Only react to the initial press, and never
+        // restart a job that is already running.
+        if (heldTriggerKey == keyCode || manager.isRunning()) {
+            event.setCanceled(true);
+            return;
+        }
+        heldTriggerKey = keyCode;
 
         boolean bulkMode = bulkKey || (craftKey && Screen.hasControlDown());
 

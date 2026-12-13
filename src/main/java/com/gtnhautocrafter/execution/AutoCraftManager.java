@@ -218,6 +218,14 @@ public final class AutoCraftManager {
         // Clear any leftover items in the grid before transferring a different recipe
         InventoryLayoutManager.clearCraftingGrid(screen);
 
+        // Hard cap: once the requested number of root batches has been taken out of the output slot,
+        // the job is done, even if the client inventory has not caught up with the server yet.
+        // Re-planning against a stale inventory used to craft one extra batch (Shift+C crafting 2 items).
+        if (job.getRemainingRootBatches() <= 0L) {
+            finishSuccess(job);
+            return;
+        }
+
         InventoryPool livePool = InventoryPool.fromScreen(screen);
         CraftingPlan<JeiRecipeNode<?>, ItemStack> plan = JeiTreeBuilder.evaluatePlan(
                 job.getRootRecipe(),
@@ -228,11 +236,7 @@ public final class AutoCraftManager {
         );
 
         if (plan.isGoalSatisfied()) {
-            long totalOutput = job.getTargetBatches() * job.getRootRecipe().getOutputCount();
-            beginCleanup(job, BannerKind.SUCCESS,
-                    Component.translatable("status.gtnhautocrafterjei.completed",
-                            totalOutput, job.getGoalName(), job.getExecutedSteps()),
-                    List.of());
+            finishSuccess(job);
             return;
         }
 
@@ -252,12 +256,15 @@ public final class AutoCraftManager {
 
         JeiRecipeNode<?> node = nextStep.getRecipe();
         long neededBatches = Math.max(1L, nextStep.getNeededBatches());
+        if (isRootRecipe(job, node)) {
+            neededBatches = Math.max(1L, Math.min(neededBatches, job.getRemainingRootBatches()));
+        }
 
         // Only request maxTransfer (64x stack) when we want >= maxStackSize batches AND recipe has no unstackable reusable catalysts
         // (because shift-transferring with an unstackable crystal/tool only places 1 crystal in the grid anyway).
         boolean hasReusableCatalyst = node.getInputs().stream().anyMatch(JeiRecipeNode.IngredientSlot::catalyst);
         int maxStackBatches = Math.max(1, node.getPrimaryOutput().getMaxStackSize() / (int) Math.max(1L, node.getOutputCount()));
-        boolean useMaxTransfer = !hasReusableCatalyst && neededBatches >= maxStackBatches && maxStackBatches > 1;
+        boolean useMaxTransfer = !hasReusableCatalyst && neededBatches > 1L && neededBatches >= maxStackBatches && maxStackBatches > 1;
         long plannedThisStep = useMaxTransfer ? Math.min(neededBatches, maxStackBatches) : 1L;
 
         ContainerSyncTracker.Snapshot before = ContainerSyncTracker.capture(menu);
@@ -291,6 +298,9 @@ public final class AutoCraftManager {
         if (outputSlot != null && outputSlot.hasItem()) {
             ContainerSyncTracker.Snapshot beforeClick = ContainerSyncTracker.capture(menu);
             gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.QUICK_MOVE, player);
+            if (isRootRecipe(job, job.getCurrentRecipe())) {
+                job.addRootBatchesTaken(Math.max(1L, job.getCurrentStepBatches()));
+            }
             job.beginSyncWait(beforeClick, AutoCraftJob.Phase.WAITING_FOR_OUTPUT_SYNC);
         } else {
             // Processing transfer handlers (e.g. machines that start processing immediately without a ResultSlot)
@@ -304,6 +314,18 @@ public final class AutoCraftManager {
                 job.setPhase(AutoCraftJob.Phase.READY_TO_PLAN);
             }
         }
+    }
+
+    private void finishSuccess(AutoCraftJob job) {
+        long totalOutput = job.getTargetBatches() * job.getRootRecipe().getOutputCount();
+        beginCleanup(job, BannerKind.SUCCESS,
+                Component.translatable("status.gtnhautocrafterjei.completed",
+                        totalOutput, job.getGoalName(), job.getExecutedSteps()),
+                List.of());
+    }
+
+    private static boolean isRootRecipe(AutoCraftJob job, @Nullable JeiRecipeNode<?> node) {
+        return node != null && (node == job.getRootRecipe() || node.equals(job.getRootRecipe()));
     }
 
     @Nullable
