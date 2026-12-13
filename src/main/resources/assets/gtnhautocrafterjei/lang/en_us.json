@@ -48,5 +48,10 @@
   "status.gtnhautocrafterjei.already_satisfied": "%s is already satisfied in your inventory!",
   "status.gtnhautocrafterjei.missing_item": "- %sx %s",
   "status.gtnhautocrafterjei.missing_machine": "- %sx %s [%s]",
-  "status.gtnhautocrafterjei.more_items": "... and %s more"
+  "status.gtnhautocrafterjei.more_items": "... and %s more",
+
+  "tooltip.gtnhautocrafterjei.craftable": "✔ Autocraftable [Shift+C]",
+  "tooltip.gtnhautocrafterjei.craftable_steps": "✔ Autocraftable (%s steps) [Shift+C]",
+  "tooltip.gtnhautocrafterjei.missing_hint": "✘ Missing materials (hold Shift)",
+  "tooltip.gtnhautocrafterjei.missing_detail": "✘ Missing: %s"
 }

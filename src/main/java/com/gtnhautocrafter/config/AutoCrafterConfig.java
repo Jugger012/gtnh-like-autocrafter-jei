@@ -28,6 +28,7 @@ public final class AutoCrafterConfig {
     public static final ForgeConfigSpec.BooleanValue RECIPE_FILTER_CURRENT_TAB_ONLY;
     public static final ForgeConfigSpec.BooleanValue SHOW_MISSING_IN_CHAT;
     public static final ForgeConfigSpec.BooleanValue PLAY_SOUNDS;
+    public static final ForgeConfigSpec.BooleanValue SHOW_CRAFTABILITY_TOOLTIP;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -117,6 +118,10 @@ public final class AutoCrafterConfig {
         PLAY_SOUNDS = builder
                 .comment("Play a subtle UI click sound when an autocraft completes or when hearting a recipe.")
                 .define("playSounds", true);
+
+        SHOW_CRAFTABILITY_TOOLTIP = builder
+                .comment("Show a live autocraftability status line in item tooltips (✔ Autocraftable or ✘ Missing materials) while a crafting GUI is open.")
+                .define("showCraftabilityTooltip", true);
 
         builder.pop();
 

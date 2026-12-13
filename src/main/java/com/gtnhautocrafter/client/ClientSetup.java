@@ -21,6 +21,7 @@ public final class ClientSetup {
         MinecraftForge.EVENT_BUS.register(new InputHandler());
         MinecraftForge.EVENT_BUS.register(new RecipeFilterHandler());
         MinecraftForge.EVENT_BUS.register(new AutoCraftHudOverlay());
+        MinecraftForge.EVENT_BUS.register(new CraftabilityTooltipHandler());
         MinecraftForge.EVENT_BUS.addListener(ClientSetup::onClientTick);
     }
 

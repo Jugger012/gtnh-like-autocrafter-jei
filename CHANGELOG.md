@@ -2,6 +2,16 @@
 
 All notable changes to **IngãoCrafts (JEI Edition for Project Infinity 0.1 / Minecraft 1.20.1 Forge)** are documented in this file.
 
+## [1.1.0] - 2026-12-13
+
+### Added
+- **Live Hover Craftability Tooltip** (`CraftabilityTooltipHandler`)
+  - While any crafting screen (Crafting Table, Player 2×2, AE2 Crafting Terminal, Extended Crafting, etc.) is open, hovering any item in JEI or your inventory shows whether it can be autocrafted right now:
+    - Green **`✔ Autocraftable [Shift+C]`** (with total recursive step count for multi-step trees) when all ingredients are available.
+    - Compact **`✘ Missing materials (hold Shift)`** hint when ingredients are missing; holding **`Shift`** expands it inline to list the top missing items.
+  - Results are cached per `(containerId, menuStateId, item, NBT)` with a short TTL so hovering has zero frame-rate impact.
+  - Configurable via `ui.showCraftabilityTooltip` (enabled by default).
+
 ## [1.0.1] - 2026-12-12
 
 ### Fixed
