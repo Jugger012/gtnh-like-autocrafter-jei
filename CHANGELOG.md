@@ -2,6 +2,15 @@
 
 All notable changes to **IngãoCrafts (JEI Edition for Project Infinity 0.1 / Minecraft 1.20.1 Forge)** are documented in this file.
 
+## [1.2.1] - 2026-12-13
+
+### Fixed
+- **Tom's Simple Storage Mod GUI autocrafting fixes (`CraftingTerminalScreen` / `StorageTerminalScreen`)**
+  - Fixed autocraft hotkeys (`Shift + C`, `Ctrl + C`, `Alt + C`) being ignored or blocked when Tom's Terminal auto-selects its `PlatformEditBox` search bar, while preserving normal search typing ([`InputHandler`](src/main/java/com/gtnhautocrafter/client/InputHandler.java), [`ExternalStorageBridge`](src/main/java/com/gtnhautocrafter/compat/ExternalStorageBridge.java)).
+  - Fixed false "craftable now" checks and premature root-step stalls in Tom's Crafting Terminal caused by Tom's `CraftingTerminalTransferHandler` wrapping missing-ingredient errors in `IRecipeTransferError.Type.COSMETIC` (`allowsTransfer = true`) ([`JeiTreeBuilder`](src/main/java/com/gtnhautocrafter/jei/JeiTreeBuilder.java)).
+  - Fixed bulk / multi-batch crafting (`Alt + C` / `Ctrl + C`) under-crafting in Tom's Crafting Terminal: Tom's server `fill` packet ignores `maxTransfer` and only places 1× item per grid slot, so [`AutoCraftManager`](src/main/java/com/gtnhautocrafter/execution/AutoCraftManager.java) now accounts 1 batch per step rather than prematurely counting 64 batches taken.
+  - Added full network item reading via `StorageTerminalMenu.itemList` (with `itemListClient` and `getStoredItems()` fallbacks) so items remain visible to the planner even when `noSort` or search filtering is active, routed grid clearing through Tom's network clear packet (`buttonId = 0`) in [`InventoryLayoutManager`](src/main/java/com/gtnhautocrafter/execution/InventoryLayoutManager.java), and added external network hash invalidation to [`CraftabilityTooltipHandler`](src/main/java/com/gtnhautocrafter/client/CraftabilityTooltipHandler.java).
+
 ## [1.2.0] - 2026-12-13
 
 ### Added

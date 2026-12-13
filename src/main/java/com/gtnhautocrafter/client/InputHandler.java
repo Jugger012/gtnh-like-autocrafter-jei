@@ -72,17 +72,15 @@ public final class InputHandler {
             }
         }
 
-        if (isTextInputFocused(screen)) {
-            return;
-        }
-
         // Heart / Set Default Autocraft Recipe inside JEI's RecipesGui (default Shift + H)
         if (JeiRecipesGuiBridge.isRecipesGui(screen)
                 && KeyBindings.matchesKeyPress(KeyBindings.FAVORITE_RECIPE, keyCode, scanCode)) {
-            if (triggerHeartHoveredRecipe(screen)) {
-                event.setCanceled(true);
+            if (!isTextInputFocused(screen) || hasAnyModifierDown()) {
+                if (triggerHeartHoveredRecipe(screen)) {
+                    event.setCanceled(true);
+                }
+                return;
             }
-            return;
         }
 
         boolean amountKey = KeyBindings.matchesKeyPress(KeyBindings.AUTOCRAFT_AMOUNT, keyCode, scanCode);
@@ -90,6 +88,10 @@ public final class InputHandler {
         boolean craftKey = KeyBindings.matchesKeyPress(KeyBindings.AUTOCRAFT, keyCode, scanCode);
 
         if (!amountKey && !bulkKey && !craftKey) {
+            return;
+        }
+
+        if (isTextInputFocused(screen) && !shouldAllowHotkeyOverSearch(screen, keyCode)) {
             return;
         }
 
@@ -285,7 +287,33 @@ public final class InputHandler {
         if (runtime != null && runtime.getIngredientListOverlay().hasKeyboardFocus()) {
             return true;
         }
-        return screen != null && screen.getFocused() instanceof EditBox box && box.canConsumeInput();
+        return com.gtnhautocrafter.compat.ExternalStorageBridge.hasFocusedEditBox(screen);
+    }
+
+    private boolean hasAnyModifierDown() {
+        return Screen.hasShiftDown() || Screen.hasControlDown() || Screen.hasAltDown();
+    }
+
+    private boolean shouldAllowHotkeyOverSearch(Screen screen, int keyCode) {
+        if (Screen.hasAltDown()) {
+            return true;
+        }
+        if (Screen.hasControlDown()
+                && keyCode != GLFW.GLFW_KEY_A
+                && keyCode != GLFW.GLFW_KEY_V
+                && keyCode != GLFW.GLFW_KEY_X) {
+            return true;
+        }
+        if (Screen.hasShiftDown()) {
+            if (JeiRecipesGuiBridge.isRecipesGui(screen)) {
+                return JeiRecipesGuiBridge.getHoveredRecipeDrawable(screen, getMouseGuiX(), getMouseGuiY()) != null
+                        || !getHoveredItemStack(null).isEmpty();
+            }
+            if (screen instanceof AbstractContainerScreen<?> cs) {
+                return !getHoveredItemStack(cs).isEmpty();
+            }
+        }
+        return false;
     }
 
     private static double getMouseGuiX() {

@@ -37,7 +37,7 @@ public final class CraftabilityTooltipHandler {
     private static final long CACHE_TTL_MS = 250L;
     private static final int MAX_MISSING_INLINE = 3;
 
-    private record CacheKey(int containerId, int stateId, int itemId, int tagHash) {
+    private record CacheKey(int containerId, int stateId, long externalHash, int itemId, int tagHash) {
     }
 
     private enum Status {
@@ -80,6 +80,7 @@ public final class CraftabilityTooltipHandler {
         CacheKey key = new CacheKey(
                 menu.containerId,
                 menu.getStateId(),
+                com.gtnhautocrafter.compat.ExternalStorageBridge.computeExternalStorageFingerprint(menu),
                 Item.getId(stack.getItem()),
                 Objects.hashCode(stack.getTag())
         );

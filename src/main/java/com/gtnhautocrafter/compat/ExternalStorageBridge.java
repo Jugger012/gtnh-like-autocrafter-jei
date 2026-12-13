@@ -2,6 +2,11 @@ package com.gtnhautocrafter.compat;
 
 import com.gtnhautocrafter.GtnhAutoCrafterMod;
 import com.gtnhautocrafter.jei.InventoryPool;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
@@ -238,6 +243,87 @@ public final class ExternalStorageBridge {
 
     // ---- Tom's Simple Storage Reflection ----
 
+    /**
+     * Returns {@code true} if {@code menu} is Tom's Simple Storage {@code CraftingTerminalMenu}
+     * (implements {@code com.tom.storagemod.util.IAutoFillTerminal}).
+     */
+    public static boolean isTomsCraftingTerminalMenu(AbstractContainerMenu menu) {
+        if (menu == null) {
+            return false;
+        }
+        Class<?> current = menu.getClass();
+        while (current != null && current != Object.class) {
+            String name = current.getName();
+            if ("com.tom.storagemod.gui.CraftingTerminalMenu".equals(name)
+                    || "com.tom.storagemod.menu.CraftingTerminalMenu".equals(name)) {
+                return true;
+            }
+            for (Class<?> iface : current.getInterfaces()) {
+                if ("com.tom.storagemod.util.IAutoFillTerminal".equals(iface.getName())) {
+                    return true;
+                }
+            }
+            current = current.getSuperclass();
+        }
+        return false;
+    }
+
+    /**
+     * Checks whether any child {@link EditBox} widget on {@code screen} (including Tom's Simple Storage's
+     * {@code PlatformEditBox searchField}, which calls {@code searchField.setFocused(true)} directly without
+     * setting {@code Screen.getFocused()}) currently has keyboard focus and can consume text input.
+     */
+    public static boolean hasFocusedEditBox(Screen screen) {
+        if (screen == null) {
+            return false;
+        }
+        if (screen.getFocused() instanceof EditBox box && box.canConsumeInput()) {
+            return true;
+        }
+        for (GuiEventListener child : screen.children()) {
+            if (child instanceof EditBox box && box.canConsumeInput()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Sends Tom's Simple Storage's built-in "Clear Crafting Grid" button packet ({@code id = 0})
+     * if any of the 3x3 crafting matrix slots (indices 1..9 in {@code CraftingTerminalMenu}) contain items.
+     * This pushes leftover items directly back into the storage network instead of cluttering player inventory,
+     * and handles {@code CraftingTerminalMenu.SlotCrafting} (whose container is {@code CraftingMatrix}).
+     *
+     * @return {@code Boolean.TRUE} if Tom's clear packet was sent, {@code Boolean.FALSE} if it is a Tom's
+     *         Crafting Terminal whose grid is already empty, or {@code null} if not a Tom's Crafting Terminal.
+     */
+    public static Boolean clearTomsCraftingGrid(AbstractContainerScreen<?> screen) {
+        if (screen == null) {
+            return null;
+        }
+        AbstractContainerMenu menu = screen.getMenu();
+        if (!isTomsCraftingTerminalMenu(menu)) {
+            return null;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.gameMode == null || !menu.getCarried().isEmpty()) {
+            return Boolean.FALSE;
+        }
+        boolean hasGridItems = false;
+        int limit = Math.min(10, menu.slots.size());
+        for (int i = 1; i < limit; i++) {
+            if (menu.slots.get(i).hasItem()) {
+                hasGridItems = true;
+                break;
+            }
+        }
+        if (!hasGridItems) {
+            return Boolean.FALSE;
+        }
+        mc.gameMode.handleInventoryButtonClick(menu.containerId, 0);
+        return Boolean.TRUE;
+    }
+
     private static void ensureTomsReflection() {
         if (tomsChecked) {
             return;
@@ -245,7 +331,11 @@ public final class ExternalStorageBridge {
         tomsChecked = true;
         try {
             tomsStorageMenuClass = Class.forName(TOMS_STORAGE_MENU);
-            tomsItemListClientField = tomsStorageMenuClass.getField("itemListClient");
+            try {
+                tomsItemListClientField = tomsStorageMenuClass.getField("itemList");
+            } catch (NoSuchFieldException e) {
+                tomsItemListClientField = tomsStorageMenuClass.getField("itemListClient");
+            }
             Class<?> storedStackClass = Class.forName("com.tom.storagemod.util.StoredItemStack");
             tomsStoredGetStack = storedStackClass.getMethod("getStack");
             tomsStoredGetQuantity = storedStackClass.getMethod("getQuantity");
@@ -255,54 +345,91 @@ public final class ExternalStorageBridge {
         }
     }
 
-    private static void populateFromTomsStorage(AbstractContainerMenu menu, InventoryPool pool) {
+    private static List<?> extractTomsStoredList(AbstractContainerMenu menu) {
         ensureTomsReflection();
-        if (!tomsAvailable || !tomsStorageMenuClass.isInstance(menu)) {
+        if (tomsAvailable && tomsStorageMenuClass.isInstance(menu)) {
+            try {
+                Object listObj = tomsItemListClientField.get(menu);
+                if (listObj instanceof List<?> list && !list.isEmpty()) {
+                    return list;
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                Field clientField = tomsStorageMenuClass.getField("itemListClient");
+                Object listObj = clientField.get(menu);
+                if (listObj instanceof List<?> list) {
+                    return list;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        // Package-agnostic fallback via IAutoFillTerminal.getStoredItems()
+        if (menu.getClass().getName().startsWith("com.tom.storagemod.")) {
+            try {
+                Method m = menu.getClass().getMethod("getStoredItems");
+                Object res = m.invoke(menu);
+                if (res instanceof List<?> list) {
+                    return list;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static void populateFromTomsStorage(AbstractContainerMenu menu, InventoryPool pool) {
+        List<?> list = extractTomsStoredList(menu);
+        if (list == null || list.isEmpty()) {
             return;
         }
         try {
-            Object listObj = tomsItemListClientField.get(menu);
-            if (!(listObj instanceof List<?> list)) {
-                return;
-            }
+            Method getStack = tomsStoredGetStack;
+            Method getQty = tomsStoredGetQuantity;
             for (Object stored : list) {
                 if (stored == null) {
                     continue;
                 }
-                long qty = (long) tomsStoredGetQuantity.invoke(stored);
+                if (getStack == null || getQty == null) {
+                    getStack = stored.getClass().getMethod("getStack");
+                    getQty = stored.getClass().getMethod("getQuantity");
+                }
+                long qty = ((Number) getQty.invoke(stored)).longValue();
                 if (qty <= 0L) {
                     continue;
                 }
-                ItemStack stack = (ItemStack) tomsStoredGetStack.invoke(stored);
+                ItemStack stack = (ItemStack) getStack.invoke(stored);
                 if (stack != null && !stack.isEmpty()) {
                     pool.add(stack, qty);
                 }
             }
         } catch (Throwable t) {
-            GtnhAutoCrafterMod.LOGGER.debug("Failed to read Tom's Simple Storage itemListClient", t);
+            GtnhAutoCrafterMod.LOGGER.debug("Failed to read Tom's Simple Storage items", t);
         }
     }
 
     private static long computeTomsFingerprint(AbstractContainerMenu menu) {
-        ensureTomsReflection();
-        if (!tomsAvailable || !tomsStorageMenuClass.isInstance(menu)) {
+        List<?> list = extractTomsStoredList(menu);
+        if (list == null) {
             return 0L;
         }
         try {
-            Object listObj = tomsItemListClientField.get(menu);
-            if (!(listObj instanceof List<?> list)) {
-                return 0L;
-            }
+            Method getStack = tomsStoredGetStack;
+            Method getQty = tomsStoredGetQuantity;
             long hash = 0x9E3779B97F4A7C15L ^ list.size();
             for (Object stored : list) {
                 if (stored == null) {
                     continue;
                 }
-                long qty = (long) tomsStoredGetQuantity.invoke(stored);
+                if (getStack == null || getQty == null) {
+                    getStack = stored.getClass().getMethod("getStack");
+                    getQty = stored.getClass().getMethod("getQuantity");
+                }
+                long qty = ((Number) getQty.invoke(stored)).longValue();
                 if (qty <= 0L) {
                     continue;
                 }
-                ItemStack stack = (ItemStack) tomsStoredGetStack.invoke(stored);
+                ItemStack stack = (ItemStack) getStack.invoke(stored);
                 int itemId = (stack != null && !stack.isEmpty()) ? Item.getId(stack.getItem()) : 0;
                 hash += (qty * 31L) ^ itemId;
             }

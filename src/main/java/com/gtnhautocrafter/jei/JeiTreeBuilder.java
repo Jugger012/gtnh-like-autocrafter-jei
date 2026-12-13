@@ -598,7 +598,20 @@ public final class JeiTreeBuilder {
                     false,
                     false
             );
-            return error == null || error.getType().allowsTransfer;
+            if (error != null && !error.getType().allowsTransfer) {
+                return false;
+            }
+            // Tom's Simple Storage wraps missing-ingredient errors in Type.COSMETIC (allowsTransfer = true);
+            // verify actual ingredient availability against the live pool (including Tom's network items).
+            if (error != null && com.gtnhautocrafter.compat.ExternalStorageBridge.isTomsCraftingTerminalMenu(menu)) {
+                InventoryPool pool = InventoryPool.fromScreen(screen);
+                for (IngredientSlot input : node.getInputs()) {
+                    if (pool.countMatchingAny(input.alternatives()) < input.count()) {
+                        return false;
+                    }
+                }
+            }
+            return true;
         } catch (Exception e) {
             return false;
         }

@@ -262,10 +262,12 @@ public final class AutoCraftManager {
         }
 
         // Only request maxTransfer (64x stack) when we want >= maxStackSize batches AND recipe has no unstackable reusable catalysts
-        // (because shift-transferring with an unstackable crystal/tool only places 1 crystal in the grid anyway).
+        // (because shift-transferring with an unstackable crystal/tool only places 1 crystal in the grid anyway),
+        // AND not in Tom's Simple Storage Crafting Terminal (whose "fill" packet ignores maxTransfer and only places 1x item per slot).
+        boolean isTomsTerminal = ExternalStorageBridge.isTomsCraftingTerminalMenu(menu);
         boolean hasReusableCatalyst = node.getInputs().stream().anyMatch(JeiRecipeNode.IngredientSlot::catalyst);
         int maxStackBatches = Math.max(1, node.getPrimaryOutput().getMaxStackSize() / (int) Math.max(1L, node.getOutputCount()));
-        boolean useMaxTransfer = !hasReusableCatalyst && neededBatches > 1L && neededBatches >= maxStackBatches && maxStackBatches > 1;
+        boolean useMaxTransfer = !isTomsTerminal && !hasReusableCatalyst && neededBatches > 1L && neededBatches >= maxStackBatches && maxStackBatches > 1;
         long plannedThisStep = useMaxTransfer ? Math.min(neededBatches, maxStackBatches) : 1L;
 
         ContainerSyncTracker.Snapshot before = ContainerSyncTracker.capture(menu);

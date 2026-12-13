@@ -73,6 +73,11 @@ public final class InventoryLayoutManager {
             return false;
         }
 
+        Boolean tomsCleared = com.gtnhautocrafter.compat.ExternalStorageBridge.clearTomsCraftingGrid(screen);
+        if (tomsCleared != null) {
+            return tomsCleared;
+        }
+
         boolean movedAny = false;
         for (Slot slot : menu.slots) {
             if (slot.container instanceof CraftingContainer && slot.hasItem() && slot.mayPickup(player)) {
