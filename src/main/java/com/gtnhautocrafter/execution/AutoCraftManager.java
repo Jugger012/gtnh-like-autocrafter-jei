@@ -1,6 +1,7 @@
 package com.gtnhautocrafter.execution;
 
 import com.gtnhautocrafter.GtnhAutoCrafterMod;
+import com.gtnhautocrafter.compat.ExternalStorageBridge;
 import com.gtnhautocrafter.config.AutoCrafterConfig;
 import com.gtnhautocrafter.core.CraftingPlan;
 import com.gtnhautocrafter.core.CraftingStep;
@@ -297,7 +298,9 @@ public final class AutoCraftManager {
         Slot outputSlot = findMatchingOutputSlot(menu, job.getCurrentRecipe());
         if (outputSlot != null && outputSlot.hasItem()) {
             ContainerSyncTracker.Snapshot beforeClick = ContainerSyncTracker.capture(menu);
-            gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.QUICK_MOVE, player);
+            if (!ExternalStorageBridge.tryCraftAe2Output(outputSlot)) {
+                gameMode.handleInventoryMouseClick(menu.containerId, outputSlot.index, 0, ClickType.QUICK_MOVE, player);
+            }
             if (isRootRecipe(job, job.getCurrentRecipe())) {
                 job.addRootBatchesTaken(Math.max(1L, job.getCurrentStepBatches()));
             }

@@ -1,0 +1,314 @@
+package com.gtnhautocrafter.compat;
+
+import com.gtnhautocrafter.GtnhAutoCrafterMod;
+import com.gtnhautocrafter.jei.InventoryPool;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.Collection;
+import java.util.List;
+
+/**
+ * Reflection-based, zero-hard-dependency integration bridge for external storage terminals:
+ * <ul>
+ *   <li><b>Applied Energistics 2 (AE2)</b>: {@code MEStorageMenu} / {@code CraftingTermMenu} /
+ *       {@code WirelessCraftingTermMenu} (reads live ME network inventory via {@code IClientRepo}
+ *       and triggers {@code CraftingTermSlot} crafting via {@code InventoryActionPacket}).</li>
+ *   <li><b>Tom's Simple Storage Mod</b>: {@code StorageTerminalMenu} / {@code CraftingTerminalMenu}
+ *       (reads live connected chest/barrel network inventory via {@code itemListClient}).</li>
+ * </ul>
+ */
+public final class ExternalStorageBridge {
+
+    private static final String AE2_STORAGE_MENU = "appeng.menu.me.common.MEStorageMenu";
+    private static final String AE2_ITEM_KEY = "appeng.api.stacks.AEItemKey";
+    private static final String AE2_CRAFTING_TERM_SLOT = "appeng.menu.slot.CraftingTermSlot";
+    private static final String AE2_INVENTORY_ACTION = "appeng.helpers.InventoryAction";
+    private static final String AE2_INVENTORY_ACTION_PACKET = "appeng.core.sync.packets.InventoryActionPacket";
+    private static final String AE2_NETWORK_HANDLER = "appeng.core.sync.network.NetworkHandler";
+
+    private static final String TOMS_STORAGE_MENU = "com.tom.storagemod.gui.StorageTerminalMenu";
+
+    private static boolean ae2Checked = false;
+    private static boolean ae2Available = false;
+    private static Class<?> ae2StorageMenuClass;
+    private static Class<?> ae2ItemKeyClass;
+    private static Method ae2GetClientRepo;
+    private static Method ae2GetAllEntries;
+    private static Method ae2EntryGetWhat;
+    private static Method ae2EntryGetStoredAmount;
+    private static Method ae2ItemKeyToStack;
+
+    private static boolean ae2PacketChecked = false;
+    private static boolean ae2PacketAvailable = false;
+    private static Object ae2ActionCraftShift;
+    private static Constructor<?> ae2PacketCtor;
+    private static Method ae2NetworkInstance;
+    private static Method ae2NetworkSendToServer;
+
+    private static boolean tomsChecked = false;
+    private static boolean tomsAvailable = false;
+    private static Class<?> tomsStorageMenuClass;
+    private static Field tomsItemListClientField;
+    private static Method tomsStoredGetStack;
+    private static Method tomsStoredGetQuantity;
+
+    private ExternalStorageBridge() {
+    }
+
+    /**
+     * Adds all items stored in an open AE2 ME Network or Tom's Simple Storage network
+     * into {@code pool} so recursive planning and hover tooltips see network contents.
+     */
+    public static void populateFromExternalStorage(AbstractContainerMenu menu, InventoryPool pool) {
+        if (menu == null || pool == null) {
+            return;
+        }
+        populateFromAe2(menu, pool);
+        populateFromTomsStorage(menu, pool);
+    }
+
+    /**
+     * Computes a lightweight fingerprint of external storage network contents (AE2 / Tom's Storage)
+     * so {@link com.gtnhautocrafter.execution.ContainerSyncTracker} detects network inventory updates
+     * even when {@code menu.getStateId()} does not change.
+     */
+    public static long computeExternalStorageFingerprint(AbstractContainerMenu menu) {
+        if (menu == null) {
+            return 0L;
+        }
+        long hash = 0L;
+        hash ^= computeAe2Fingerprint(menu);
+        hash ^= computeTomsFingerprint(menu);
+        return hash;
+    }
+
+    /**
+     * Returns {@code true} if {@code slot} is an AE2 {@code CraftingTermSlot}.
+     */
+    public static boolean isAe2CraftingTermSlot(Slot slot) {
+        return slot != null && AE2_CRAFTING_TERM_SLOT.equals(slot.getClass().getName());
+    }
+
+    /**
+     * Sends AE2's {@code InventoryActionPacket(InventoryAction.CRAFT_SHIFT, slot.index, 0)}
+     * to the server so AE2 Crafting Terminals actually craft and move the output into inventory.
+     *
+     * @return {@code true} if the AE2 packet was sent successfully, {@code false} otherwise.
+     */
+    public static boolean tryCraftAe2Output(Slot outputSlot) {
+        if (!isAe2CraftingTermSlot(outputSlot)) {
+            return false;
+        }
+        ensureAe2PacketReflection();
+        if (!ae2PacketAvailable) {
+            return false;
+        }
+        try {
+            Object packet = ae2PacketCtor.newInstance(ae2ActionCraftShift, outputSlot.index, 0L);
+            Object network = ae2NetworkInstance.invoke(null);
+            if (network != null) {
+                ae2NetworkSendToServer.invoke(network, packet);
+                return true;
+            }
+        } catch (Throwable t) {
+            GtnhAutoCrafterMod.LOGGER.debug("Failed to send AE2 InventoryActionPacket", t);
+        }
+        return false;
+    }
+
+    // ---- AE2 Reflection ----
+
+    private static void ensureAe2Reflection() {
+        if (ae2Checked) {
+            return;
+        }
+        ae2Checked = true;
+        try {
+            ae2StorageMenuClass = Class.forName(AE2_STORAGE_MENU);
+            ae2ItemKeyClass = Class.forName(AE2_ITEM_KEY);
+            Class<?> clientRepoClass = Class.forName("appeng.menu.me.common.IClientRepo");
+            Class<?> gridEntryClass = Class.forName("appeng.menu.me.common.GridInventoryEntry");
+
+            ae2GetClientRepo = ae2StorageMenuClass.getMethod("getClientRepo");
+            ae2GetAllEntries = clientRepoClass.getMethod("getAllEntries");
+            ae2EntryGetWhat = gridEntryClass.getMethod("getWhat");
+            ae2EntryGetStoredAmount = gridEntryClass.getMethod("getStoredAmount");
+            ae2ItemKeyToStack = ae2ItemKeyClass.getMethod("toStack", int.class);
+            ae2Available = true;
+        } catch (Throwable ignored) {
+            ae2Available = false;
+        }
+    }
+
+    private static void ensureAe2PacketReflection() {
+        if (ae2PacketChecked) {
+            return;
+        }
+        ae2PacketChecked = true;
+        try {
+            Class<?> actionEnum = Class.forName(AE2_INVENTORY_ACTION);
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            Object craftShift = Enum.valueOf((Class<? extends Enum>) actionEnum, "CRAFT_SHIFT");
+            ae2ActionCraftShift = craftShift;
+
+            Class<?> packetClass = Class.forName(AE2_INVENTORY_ACTION_PACKET);
+            ae2PacketCtor = packetClass.getConstructor(actionEnum, int.class, long.class);
+
+            Class<?> networkClass = Class.forName(AE2_NETWORK_HANDLER);
+            ae2NetworkInstance = networkClass.getMethod("instance");
+            Class<?> basePacketClass = Class.forName("appeng.core.sync.BasePacket");
+            ae2NetworkSendToServer = networkClass.getMethod("sendToServer", basePacketClass);
+            ae2PacketAvailable = true;
+        } catch (Throwable ignored) {
+            ae2PacketAvailable = false;
+        }
+    }
+
+    private static void populateFromAe2(AbstractContainerMenu menu, InventoryPool pool) {
+        ensureAe2Reflection();
+        if (!ae2Available || !ae2StorageMenuClass.isInstance(menu)) {
+            return;
+        }
+        try {
+            Object repo = ae2GetClientRepo.invoke(menu);
+            if (repo == null) {
+                return;
+            }
+            Object entriesObj = ae2GetAllEntries.invoke(repo);
+            if (!(entriesObj instanceof Collection<?> entries)) {
+                return;
+            }
+            for (Object entry : entries) {
+                if (entry == null) {
+                    continue;
+                }
+                long amount = (long) ae2EntryGetStoredAmount.invoke(entry);
+                if (amount <= 0L) {
+                    continue;
+                }
+                Object what = ae2EntryGetWhat.invoke(entry);
+                if (what != null && ae2ItemKeyClass.isInstance(what)) {
+                    ItemStack stack = (ItemStack) ae2ItemKeyToStack.invoke(what, 1);
+                    if (stack != null && !stack.isEmpty()) {
+                        pool.add(stack, amount);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            GtnhAutoCrafterMod.LOGGER.debug("Failed to read AE2 client repo", t);
+        }
+    }
+
+    private static long computeAe2Fingerprint(AbstractContainerMenu menu) {
+        ensureAe2Reflection();
+        if (!ae2Available || !ae2StorageMenuClass.isInstance(menu)) {
+            return 0L;
+        }
+        try {
+            Object repo = ae2GetClientRepo.invoke(menu);
+            if (repo == null) {
+                return 0L;
+            }
+            Object entriesObj = ae2GetAllEntries.invoke(repo);
+            if (!(entriesObj instanceof Collection<?> entries)) {
+                return 0L;
+            }
+            long hash = 0x517CC1B727220A95L ^ entries.size();
+            for (Object entry : entries) {
+                if (entry == null) {
+                    continue;
+                }
+                long amount = (long) ae2EntryGetStoredAmount.invoke(entry);
+                if (amount <= 0L) {
+                    continue;
+                }
+                hash += amount * 31L;
+            }
+            return hash;
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+
+    // ---- Tom's Simple Storage Reflection ----
+
+    private static void ensureTomsReflection() {
+        if (tomsChecked) {
+            return;
+        }
+        tomsChecked = true;
+        try {
+            tomsStorageMenuClass = Class.forName(TOMS_STORAGE_MENU);
+            tomsItemListClientField = tomsStorageMenuClass.getField("itemListClient");
+            Class<?> storedStackClass = Class.forName("com.tom.storagemod.util.StoredItemStack");
+            tomsStoredGetStack = storedStackClass.getMethod("getStack");
+            tomsStoredGetQuantity = storedStackClass.getMethod("getQuantity");
+            tomsAvailable = true;
+        } catch (Throwable ignored) {
+            tomsAvailable = false;
+        }
+    }
+
+    private static void populateFromTomsStorage(AbstractContainerMenu menu, InventoryPool pool) {
+        ensureTomsReflection();
+        if (!tomsAvailable || !tomsStorageMenuClass.isInstance(menu)) {
+            return;
+        }
+        try {
+            Object listObj = tomsItemListClientField.get(menu);
+            if (!(listObj instanceof List<?> list)) {
+                return;
+            }
+            for (Object stored : list) {
+                if (stored == null) {
+                    continue;
+                }
+                long qty = (long) tomsStoredGetQuantity.invoke(stored);
+                if (qty <= 0L) {
+                    continue;
+                }
+                ItemStack stack = (ItemStack) tomsStoredGetStack.invoke(stored);
+                if (stack != null && !stack.isEmpty()) {
+                    pool.add(stack, qty);
+                }
+            }
+        } catch (Throwable t) {
+            GtnhAutoCrafterMod.LOGGER.debug("Failed to read Tom's Simple Storage itemListClient", t);
+        }
+    }
+
+    private static long computeTomsFingerprint(AbstractContainerMenu menu) {
+        ensureTomsReflection();
+        if (!tomsAvailable || !tomsStorageMenuClass.isInstance(menu)) {
+            return 0L;
+        }
+        try {
+            Object listObj = tomsItemListClientField.get(menu);
+            if (!(listObj instanceof List<?> list)) {
+                return 0L;
+            }
+            long hash = 0x9E3779B97F4A7C15L ^ list.size();
+            for (Object stored : list) {
+                if (stored == null) {
+                    continue;
+                }
+                long qty = (long) tomsStoredGetQuantity.invoke(stored);
+                if (qty <= 0L) {
+                    continue;
+                }
+                ItemStack stack = (ItemStack) tomsStoredGetStack.invoke(stored);
+                int itemId = (stack != null && !stack.isEmpty()) ? Item.getId(stack.getItem()) : 0;
+                hash += (qty * 31L) ^ itemId;
+            }
+            return hash;
+        } catch (Throwable ignored) {
+            return 0L;
+        }
+    }
+}

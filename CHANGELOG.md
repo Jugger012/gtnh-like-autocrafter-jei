@@ -2,6 +2,18 @@
 
 All notable changes to **IngãoCrafts (JEI Edition for Project Infinity 0.1 / Minecraft 1.20.1 Forge)** are documented in this file.
 
+## [1.2.0] - 2026-12-13
+
+### Added
+- **Applied Energistics 2 (AE2) & Tom's Simple Storage Mod Integration** (`ExternalStorageBridge`)
+  - **AE2 Crafting Terminal / Wireless Crafting Terminal**:
+    - Reads live ME Network inventory via `MEStorageMenu.getClientRepo()` so recursive autocrafting, the Craft Amount Picker, and the Hover Craftability Tooltip see all items stored in your ME system (not just your player inventory).
+    - Crafts from `CraftingTermSlot` using AE2's `InventoryActionPacket(CRAFT_SHIFT)` instead of vanilla `QUICK_MOVE`.
+  - **Tom's Simple Storage Crafting Terminal**:
+    - Reads live connected chest/barrel network inventory via `StorageTerminalMenu.itemListClient` so recursive autocrafting, the Craft Amount Picker, and the Hover Craftability Tooltip see all items in your Tom's Storage network.
+  - **Sync Tracking**: `ContainerSyncTracker` now hashes external storage network changes so multi-step crafting waits cleanly for network inventory updates.
+  - Zero hard dependencies — uses safe reflection so the mod runs cleanly whether or not AE2 or Tom's Simple Storage is installed.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added

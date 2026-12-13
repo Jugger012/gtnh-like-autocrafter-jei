@@ -1,5 +1,6 @@
 package com.gtnhautocrafter.execution;
 
+import com.gtnhautocrafter.compat.ExternalStorageBridge;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.Slot;
@@ -36,6 +37,11 @@ public final class ContainerSyncTracker {
             hash = mixStack(hash, i, stack);
         }
         hash = mixStack(hash, -1, menu.getCarried());
+        long externalHash = ExternalStorageBridge.computeExternalStorageFingerprint(menu);
+        if (externalHash != 0L) {
+            hash ^= externalHash;
+            hash *= 1099511628211L;
+        }
         return new Snapshot(menu.getStateId(), hash);
     }
 

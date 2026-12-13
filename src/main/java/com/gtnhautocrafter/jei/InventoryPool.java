@@ -1,5 +1,6 @@
 package com.gtnhautocrafter.jei;
 
+import com.gtnhautocrafter.compat.ExternalStorageBridge;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -61,6 +62,7 @@ public final class InventoryPool {
         if (!menu.getCarried().isEmpty()) {
             pool.add(menu.getCarried(), menu.getCarried().getCount());
         }
+        ExternalStorageBridge.populateFromExternalStorage(menu, pool);
         return pool;
     }
 
